@@ -20,6 +20,16 @@
         "types": "./apexsankey.d.ts",
         "default": "./apexsankey.min.js"
       }
+    },
+    "./ignite-ui": {
+      "import": {
+        "types": "./ignite-ui.d.ts",
+        "default": "./apexsankey.ignite-ui.es.min.js"
+      },
+      "require": {
+        "types": "./ignite-ui.d.ts",
+        "default": "./apexsankey.ignite-ui.min.js"
+      }
     }
   }
 }
