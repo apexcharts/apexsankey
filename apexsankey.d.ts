@@ -252,6 +252,26 @@ declare class ApexSankey extends BaseChart {
      */
     update(data: GraphData, transition?: SankeyTransition): SankeyGraphRenderer;
     /**
+     * Re-read the theme and repaint the diagram with it.
+     *
+     * The diagram reads its `--apex-sankey-*` variables, the `--apx-*` tokens,
+     * the named or registered theme and the page's design system on every
+     * render; `update()` takes only data. Call this when the theme changes
+     * without a render: the page swapped a stylesheet (an Ignite UI light/dark
+     * switch, say), toggled a class that sets the variables, or loaded the
+     * `apexsankey/ignite-ui` add-on after the first render. Node colours follow
+     * the palette as it resolves now (a node's own `color` stays), and labels,
+     * the tooltip, the focus ring and the particles follow too. Nodes stay
+     * where they are and the view does not move. A no-op before `render()`.
+     *
+     * @example
+     * ```ts
+     * themeLink.href = 'themes/dark/material.css';
+     * themeLink.onload = () => sankey.refreshTokens();
+     * ```
+     */
+    refreshTokens(): void;
+    /**
      * Subscribe to an instance event. Returns an unsubscribe function.
      *
      * Events: `node:click` / `node:mouseenter` / `node:mouseleave` and
@@ -358,9 +378,26 @@ export declare interface CommonOptions {
      * A named built-in theme (`'light'`, `'dark'`, `'midnight'`, `'mint'`,
      * `'sunset'`), a name registered via `ApexSankey.registerTheme`, or an inline
      * {@link SankeyTheme}. Seeds coordinated visual defaults (palette, colors,
-     * background); options you set explicitly still win. @default undefined (light)
+     * background); options you set explicitly still win, and so do the
+     * `--apex-sankey-*` variables and the `--apx-*` family tokens.
+     * @default undefined (light)
      */
     readonly theme?: string | SankeyTheme;
+    /**
+     * `false` stops the diagram reading the shared `--apx-*` family tokens and
+     * the page's design system (including its light or dark variant). Options,
+     * `--apex-sankey-*` variables and named themes still apply.
+     * @default true
+     */
+    readonly tokens?: boolean;
+    /**
+     * `false` stops the diagram reading the page's design system (Ignite UI's
+     * `--ig-*` tokens, including its variant). The `--apx-*` family tokens still
+     * apply. Has an effect only while the `apexsankey/ignite-ui` add-on is
+     * loaded: without it the diagram reads no design system.
+     * @default true
+     */
+    readonly designSystem?: boolean;
     /** Height of the canvas. Use `'auto'` to derive height from width at a 1.6:1 ratio. @default 'auto' */
     readonly height: number | string;
     /** Localization and text-direction (RTL) options. See {@link LocaleOptions}. @default { direction: 'ltr' } */
@@ -968,10 +1005,18 @@ export declare interface SankeyGraphNode {
 
 declare class SankeyGraphRenderer extends Paper {
     private readonly events?;
+    /** The option keys the page passed, so a theme-seeded preset never overrides one. */
+    private readonly explicitOptions?;
     graph: SankeyGraph;
     maxRank: number;
     /** Options resolved with CSS custom property overrides for the current render pass. */
     private renderOptions;
+    /** Keyboard focus ring colour resolved for the current render; `''` keeps the built-in one. */
+    private focusColor;
+    /** Particle colour resolved for the current render; `''` keeps the built-in one. */
+    private particleColor;
+    /** The data the current graph was built from, so `refreshTokens()` can repaint its palette. */
+    private lastData;
     /** Accessibility helper — re-created on each render pass. */
     private a11yHelper;
     /** Path highlighter — re-created on each render pass when feature is enabled. */
@@ -999,12 +1044,20 @@ declare class SankeyGraphRenderer extends Paper {
     private readonly chordRenderer;
     /** Resolved chord input (palette applied), set by `construct` in chord mode. */
     private chordData;
-    constructor(element: HTMLElement, options: SankeyOptions, chartContext: ChartContext, events?: EventBus | undefined);
+    constructor(element: HTMLElement, options: SankeyOptions, chartContext: ChartContext, events?: EventBus | undefined, 
+    /** The option keys the page passed, so a theme-seeded preset never overrides one. */
+    explicitOptions?: ReadonlySet<"animation" | "a11y" | keyof CommonOptions | keyof EdgeOptions | keyof FontOptions | keyof InteractionOptions | keyof LayoutOptions | keyof NodeOptions | keyof TooltipOptions> | undefined);
     /** Resolved, localized screen-reader strings (English defaults + `locale.messages`). */
     getMessages(): SankeyMessages;
     /** Whether the current `locale.direction` resolves to right-to-left. */
     private get isRtl();
     construct(data: GraphData): void;
+    /**
+     * The nodes with their palette colours: a node's own `color`, else the
+     * palette the family chain resolves now (see `resolveNodePalette`), by
+     * position.
+     */
+    private paintNodes;
     /** Resolve palette colors onto the raw nodes and stash the chord input for `renderChord`. */
     private constructChord;
     /**
@@ -1015,6 +1068,19 @@ declare class SankeyGraphRenderer extends Paper {
      * already-mirrored positions without compounding.
      */
     private mirrorLayoutForRtl;
+    /** Resolve this render's styling options, focus ring and particle colours (see `resolveSankeyStyle`). */
+    private resolveStyle;
+    /**
+     * Re-read the theme (the `--apex-sankey-*` variables, the `--apx-*` tokens,
+     * the named or registered theme, the page's design system) and repaint the
+     * diagram with it: node colours from the palette as it resolves now, labels,
+     * tooltip, focus ring and particles. Nodes stay where they are, dragged ones
+     * included, and the view does not move. A no-op before the first render.
+     *
+     * A running `update()` animation is not interrupted: its frames and the
+     * render that commits it take the new theme.
+     */
+    refreshTokens(): void;
     render({ keepOldPosition }?: {
         keepOldPosition?: boolean | undefined;
     }): void;
@@ -1302,7 +1368,13 @@ export declare interface TooltipOptions {
     readonly tooltipFontColor: string;
     /** HTML `id` for the tooltip container element. @default 'apexsankey-tooltip-container' */
     readonly tooltipId: string;
-    /** `'light'` | `'dark'` — overrides `tooltipBGColor`/`tooltipBorderColor`/`tooltipFontColor` with built-in presets. */
+    /**
+     * `'light'` | `'dark'`. `'dark'` replaces the default `tooltipBGColor`/`tooltipBorderColor`/`tooltipFontColor`
+     * with a dark preset, which ranks as a named theme: colours passed to the constructor still win, and so do the
+     * `--apex-sankey-tooltip-*` variables and the `--apx-*` family tokens for any colour not passed. Left unset, it
+     * follows a page design system that declares a dark variant (Ignite UI's `--ig-theme-variant: dark`, with the
+     * `apexsankey/ignite-ui` add-on loaded).
+     */
     readonly tooltipTheme?: 'dark' | 'light';
     /** Custom function returning an HTML string for the edge (source→target) tooltip. */
     readonly tooltipTemplate?: (content: TooltipContent) => string;

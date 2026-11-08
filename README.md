@@ -69,6 +69,7 @@ Methods available on an `ApexSankey` instance:
 | --- | --- |
 | `render(data)` | Build the diagram from `data` (`{ nodes, edges }`) and write the SVG into the container. Returns the internal graph renderer, which exposes `exportToSvg()`. |
 | `update(data)` | Transition an already-rendered instance to new `data`. When the new layout shares the current topology (same nodes and flows, only different values or positions), the nodes and ribbons spring smoothly to their new places. When the topology differs, it morphs through the change: entering flows grow out of their source node, survivors slide to their new places, and removed flows retract and dissolve. When animation is disabled or the user prefers reduced motion, it redraws instantly. |
+| `refreshTokens()` | Re-read the theme (the `--apex-sankey-*` variables, the `--apx-*` tokens, the named or registered theme and the page's design system) and repaint the diagram: node colours follow the palette as it resolves now (a node's own `color` stays), and so do the labels, the tooltip, the focus ring and the particles. The diagram reads its theme on every render and `update()` takes only data, so call this after a stylesheet swap (an Ignite UI light/dark switch, say), a class that sets the variables, or the `apexsankey/ignite-ui` add-on loaded after the first render. Nodes stay where they are, dragged ones included, and the view does not move. A no-op before `render()`. |
 | `ApexSankey.setLicense(key)` | Static. Set the commercial license key before creating any chart instances. |
 | `ApexSankey.registerTheme(name, theme)` | Static. Register (or override) a named theme (a `SankeyTheme`), then reference it by name via the `theme` option. Use for brand presets. |
 | `ApexSankey.collapseGroups(data, groups, collapsed)` | Static. Project a detailed `{ nodes, edges }` to an aggregated one by collapsing the listed groups into super-nodes (re-routing and merging their flows). The pure transform behind the `drillDown` plugin; use it to seed the initial collapsed render. |
@@ -90,6 +91,8 @@ The layout can be configured by passing a second argument to `ApexSankey` with t
 | `type` | `'sankey' \| 'chord'` | `'sankey'` | Which projection of the flow model to draw. `'chord'` renders a radial diagram (nodes as arcs on a ring, flows as ribbons across the interior) for dense many-to-many relationships. See [Chord](#chord). |
 | `arcCornerRadius` | `number` | `6` | Chord only. Corner radius (px) for the rounded outer corners of each node arc (the inner edge, where ribbons meet, stays flush). `0` gives sharp corners; clamped to the ring band width. |
 | `theme` | `string \| SankeyTheme` | `undefined` | A named built-in theme (`'light'`, `'dark'`, `'midnight'`, `'mint'`, `'sunset'`), a name registered via `ApexSankey.registerTheme`, or an inline `SankeyTheme`. Seeds coordinated visual defaults (palette, colors, background); options you set explicitly still win. See [Themes](#themes). |
+| `tokens` | `boolean` | `true` | `false` stops the diagram reading the `--apx-*` family tokens and the page's design system (including its variant). |
+| `designSystem` | `boolean` | `true` | `false` stops the diagram reading the page's design system (Ignite UI's `--ig-*` tokens, including its variant). The `--apx-*` tokens still apply. Has an effect only while the `apexsankey/ignite-ui` add-on is loaded; see [Design systems](#design-systems-ignite-ui). |
 | `spacing` | `number` | `20` | Horizontal spacing between node columns in pixels. |
 | `nodeWidth` | `number` | `20` | Width of each node rectangle in pixels. |
 | `nodeBorderWidth` | `number` | `1` | Border width of each node in pixels. |
@@ -114,7 +117,7 @@ The layout can be configured by passing a second argument to `ApexSankey` with t
 | `tooltipId` | `string` | `'apexsankey-tooltip-container'` | HTML `id` for the tooltip container element. |
 | `tooltipTemplate` | `(content: TooltipContent) => string` | built-in | Custom function returning an HTML string for the edge (source→target) tooltip. |
 | `nodeTooltipTemplate` | `(content: NodeTooltipContent) => string` | built-in | Custom function returning an HTML string for the per-node tooltip. |
-| `tooltipTheme` | `'light' \| 'dark'` | `undefined` | Overrides `tooltipBGColor`/`tooltipBorderColor`/`tooltipFontColor` with a preset. |
+| `tooltipTheme` | `'light' \| 'dark'` | `undefined` | `'dark'` replaces the default `tooltipBGColor`/`tooltipBorderColor`/`tooltipFontColor` with a dark preset, which ranks as a named theme: colours you pass yourself still win, and so do the `--apex-sankey-tooltip-*` variables and the `--apx-*` tokens for any colour you did not pass. Left unset, it follows a design system that declares a dark variant. |
 | `tooltipBorderColor` | `string` | `'#E2E8F0'` | Border color of the tooltip. |
 | `tooltipBGColor` | `string` | `'#FFFFFF'` | Background color of the tooltip. |
 | `tooltipFontColor` | `string` | `'#1a1a1a'` | Font color inside the tooltip. |
@@ -281,7 +284,7 @@ const cmp = ApexSankey.compare(el, {
 
 ### Themes
 
-Pass `theme` to seed a coordinated set of visual defaults in one shot. Built-in themes: `'light'` (the default look), `'dark'`, `'midnight'`, `'mint'`, and `'sunset'`. A theme sits between the built-in defaults and your explicit options, so anything you set yourself still wins.
+Pass `theme` to seed a coordinated set of visual defaults in one shot. Built-in themes: `'light'` (the default look), `'dark'`, `'midnight'`, `'mint'`, and `'sunset'`. A theme ranks as a named theme: anything you set yourself still wins, and so do the `--apex-sankey-*` variables and the `--apx-*` family tokens (see [Family theme tokens](#family-theme-tokens---apx-)).
 
 ```js
 const sankey = new ApexSankey(el, {theme: 'dark'});
@@ -426,6 +429,29 @@ const data = {
 };
 ```
 
+### CSS variables
+
+Set these on the container or any ancestor. Each ranks below an option you pass and above the `--apx-*` tokens, a named theme and the defaults.
+
+| Variable | Sets |
+| --- | --- |
+| `--apex-sankey-label-color` | `fontColor` |
+| `--apex-sankey-label-font-size` | `fontSize` |
+| `--apex-sankey-font-family` | `fontFamily` |
+| `--apex-sankey-node-width` | `nodeWidth` |
+| `--apex-sankey-node-border-color` | `nodeBorderColor` |
+| `--apex-sankey-node-border-width` | `nodeBorderWidth` |
+| `--apex-sankey-edge-opacity` | `edgeOpacity` |
+| `--apex-sankey-edge-gradient` | `edgeGradientFill` (`true` or `false`) |
+| `--apex-sankey-tooltip-bg` | `tooltipBGColor` |
+| `--apex-sankey-tooltip-border-color` | `tooltipBorderColor` |
+| `--apex-sankey-tooltip-font-color` | `tooltipFontColor` |
+| `--apex-sankey-tooltip-theme` | `tooltipTheme` (`light` or `dark`) |
+| `--apex-sankey-focus-color` | The keyboard focus ring (default `#005FCC`; with the [Ignite UI add-on](#design-systems-ignite-ui) loaded, `--apx-accent` or the design system's primary below it) |
+| `--apex-sankey-particle-color` | The `particleFlow` particles (default `rgba(255,255,255,0.9)`) |
+
+After changing them without a render, call `refreshTokens()`.
+
 ## Family theme tokens (`--apx-*`)
 
 Every chart in the ApexCharts family reads the same five root tokens, so a page can state its brand once and have trees, flow diagrams, Gantt charts and plots all follow:
@@ -455,20 +481,20 @@ Every chart in the ApexCharts family reads the same five root tokens, so a page 
 }
 ```
 
-Custom properties inherit, so declaring them on `:root` reaches every chart on the page. They resolve **below anything you configured explicitly**, so adopting them cannot change a chart that was already themed:
+Custom properties inherit, so declaring them on `:root` reaches every chart on the page. Every styling option resolves through the same order as the rest of the family, higher wins:
 
 ```
-product CSS variable  >  explicit option  >  --apx-* token  >  built-in default
+option you passed  >  --apex-sankey-* variable  >  --apx-* token  >  named theme  >  design system  >  built-in default
 ```
 
-An option set to a value equal to its built-in default is indistinguishable from one left alone, and the token wins there. Set a product variable if you need a value pinned regardless.
+An option counts as passed when it is in the options you gave the constructor, even at its default value. Options you did not pass rank last, so a variable or a token themes them. "Named theme" covers a Sankey theme (`theme: 'dark'`), the dark tooltip preset (`tooltipTheme: 'dark'`, which the `dark` and `midnight` themes set) and a family theme registered under the same name. `--apx-font-family` sets `fontFamily` the same way.
 
 ### Named themes
 
-`registerTheme` from `@apex/commons` records a named set of tokens on a registry shared by the whole family, so a brand theme registered once from any product is resolvable by name from all of them:
+`registerTheme` from `apex-commons` records a named set of tokens on a registry shared by the whole family, so a brand theme registered once from any product is resolvable by name from all of them:
 
 ```js
-import {registerTheme} from '@apex/commons';
+import {registerTheme} from 'apex-commons';
 
 registerTheme('acme', {
   tokens: {accent: '#5b21b6', fore: '#101828', grid: '#e4e7ec', surface: '#ffffff'},
@@ -478,3 +504,19 @@ registerTheme('acme', {
 A named theme's tokens sit one layer below the CSS `--apx-*` tokens, so the cascade still wins over the registry.
 
 Reference it through the `theme` option, alongside the Sankey-specific named themes described in [Themes](#themes). The two registries are complementary: a Sankey theme carries diagram-specific defaults (palette, edge opacity, canvas style), while a family theme carries the cross-product token roles.
+
+### Design systems (Ignite UI)
+
+Ignite UI theming is an add-on. Load it once and diagrams follow the Ignite UI theme on the page: the node palette, label text, the focus ring, the font, the tooltip, light or dark.
+
+```js
+import 'apexsankey/ignite-ui';
+```
+
+Without a bundler, load `apexsankey.ignite-ui.min.js` with a script tag, before or after `apexsankey.min.js`. Load it before the first render: a diagram rendered earlier picks it up on its next `render()` or `refreshTokens()`. `designSystem: false` turns it off for one diagram. Without the add-on the `--ig-*` tokens are ignored, with no error; the `--apx-*` tokens work either way.
+
+The add-on also themes ApexTree and ApexGantt on the same page; with several of them, load it from the newest package. ApexCharts charts take their own add-on, `apexcharts/features/ignite-ui`. That one themes diagrams as well, but from a script tag only once `apexcharts.js` has loaded, so on a script-tag page load `apexsankey.ignite-ui.min.js` (or `apex-commons.ignite-ui.min.js`) for the diagrams.
+
+With the add-on loaded, on a page that loads an Ignite UI theme, the diagram reads its tokens as the lowest-ranked layer above the built-in defaults: the node palette from the theme's colour families (`--ig-primary-seed`, `--ig-secondary-seed`, and so on, with the built-in palette filling any row the theme does not declare), label text from `--ig-gray-800`, `fontFamily` from `--ig-font-family`, the keyboard focus ring from `--ig-primary-seed`, the tooltip border from `--ig-gray-300`, and (from Ignite UI 7.5.0) the tooltip surface and text from `--ig-surface-overlay` and its contrast colour. Anything above it (an option you passed, an `--apex-sankey-*` variable, an `--apx-*` token, a named theme) still wins.
+
+When the sheet declares a dark variant and nothing set `tooltipTheme`, the tooltip renders dark. Tooltip colours from the design system apply only while the tooltip theme matches the sheet's variant. Turn the layer off with `designSystem: false`, or every token read with `tokens: false`.
