@@ -272,12 +272,30 @@ declare class ApexSankey extends BaseChart {
      */
     refreshTokens(): void;
     /**
+     * Stop the `particleFlow` particles where they are. They stay paused until
+     * `resumeParticles()`, through `update()` and `refreshTokens()`, and while
+     * paused they still ride along with their ribbons as an update moves them.
+     * Called before the particles exist (before `render()`, or while
+     * `prefers-reduced-motion` keeps them off), it takes effect when they appear.
+     *
+     * @example
+     * ```ts
+     * sankey.pauseParticles();
+     * // later, from the same places:
+     * sankey.resumeParticles();
+     * ```
+     */
+    pauseParticles(): void;
+    /** Set particles stopped by `pauseParticles()` moving again from where they are. */
+    resumeParticles(): void;
+    /**
      * Subscribe to an instance event. Returns an unsubscribe function.
      *
      * Events: `node:click` / `node:mouseenter` / `node:mouseleave` and
      * `edge:click` / `edge:mouseenter` / `edge:mouseleave` (interaction),
      * `rendered` (after the initial render and after each `update()` settles),
-     * and `destroyed`. See {@link SankeyEventMap} for payloads.
+     * `destroyed`, and `playback:frame` (the `timePlayback` plugin showed a
+     * frame). See {@link SankeyEventMap} for payloads.
      *
      * @example
      * ```ts
@@ -447,8 +465,8 @@ export declare interface ComparisonPanelData extends AggregatedGraph {
 }
 
 /**
- * English defaults for every {@link SankeyMessages} string. These reproduce the
- * exact screen-reader text the diagram generated before localization support.
+ * English defaults for every {@link SankeyMessages} string. They speak values
+ * rounded (see `spoken`); a message you supply gets the raw numbers.
  */
 export declare const DEFAULT_SANKEY_MESSAGES: SankeyMessages;
 
@@ -579,9 +597,12 @@ export declare interface EdgeOptions {
     /**
      * Animate particles drifting along each flow ribbon, with density
      * proportional to the ribbon's value. Purely decorative and skipped under
-     * `prefers-reduced-motion`. @default false
+     * `prefers-reduced-motion`. The particles keep moving through `update()`,
+     * each holding its place along its ribbon. `true` uses the built-in density;
+     * a {@link ParticleFlowOptions} object turns them on with its rules.
+     * @default false
      */
-    readonly particleFlow?: boolean;
+    readonly particleFlow?: boolean | ParticleFlowOptions;
 }
 
 /** A single waypoint along an edge path */
@@ -712,6 +733,37 @@ export declare interface LayoutOptions {
      * rank `i`; omit or leave short to skip trailing axes. @default undefined
      */
     readonly axisTitles?: string[];
+    /**
+     * Draw every render and `update()` at one fixed scale instead of fitting each
+     * to the chart, so the same value draws the same thickness in every frame and
+     * ribbons can be compared across updates. Set it to the largest column total
+     * across all the data you will show. A column that totals `maxValue` fills the
+     * height (the width when `orientation` is `'vertical'`) the way the largest
+     * column does by default.
+     *
+     * A column that totals less does not spread out: its nodes keep the gaps they
+     * have at `maxValue` (the `whitespace` share, split evenly between the
+     * column's nodes) and pack to the top (the left when vertical), and the unused
+     * space collects after them. That holds while the column keeps the same
+     * nodes: a node listed in `nodes` whose flows are all left out of a frame
+     * leaves the layout, and the column's gaps are shared among fewer nodes, so
+     * the others move. Give such a node its flows with a value of 0 instead,
+     * which keeps its slot. A column that totals more draws past the edge of
+     * the chart, with a one-time console warning. Edge gaps (`edgeGap`) add to the
+     * node heights as usual. Ignored, with a warning, in chord mode and when it is
+     * not a positive number.
+     * @default undefined (each render fits its largest column to the chart)
+     */
+    readonly maxValue?: number;
+    /**
+     * Order of the nodes within each column. `'auto'` reorders them to cut ribbon
+     * crossings, so the order can change when flows appear or disappear. `'input'`
+     * keeps them in the order they are listed in `nodes`, whatever the flows do;
+     * nodes only referenced by an edge follow the listed ones. Which column a node
+     * sits in still follows its flows.
+     * @default 'auto'
+     */
+    readonly nodeOrder?: 'auto' | 'input';
 }
 
 /**
@@ -762,6 +814,62 @@ declare interface NodeLabel {
     thread?: string;
 }
 
+/** Data passed to {@link NodeLabelOptions.formatter}. */
+export declare interface NodeLabelContent {
+    /** The node's data (`id`, `title`, `color`). */
+    readonly node: NodeData;
+    /**
+     * The node's value: the larger of its incoming and outgoing totals, the same
+     * number the node tooltip shows. It is a raw sum, so round it yourself.
+     */
+    readonly value: number;
+}
+
+/** Text, placement and visibility of the node labels. */
+export declare interface NodeLabelOptions {
+    /**
+     * Returns a node's label text, for example
+     * `({node, value}) => node.title + ' ' + value.toFixed(1)`. The text is never
+     * truncated, and an empty string leaves the node unlabelled. During an
+     * animated `update()` the label shows the new value from the first frame.
+     * @default undefined (the node's `title`, cut to 15 characters, or 18 when vertical)
+     */
+    readonly formatter?: (content: NodeLabelContent) => string;
+    /**
+     * Which side of the node the label sits on. See {@link NodeLabelPosition}.
+     * @default 'inside'
+     */
+    readonly position?: NodeLabelPosition;
+    /**
+     * The smallest node, in pixels along the value axis (its height, or its width
+     * when vertical), that gets a label. `0` labels every node with a value
+     * (a zero-value node draws nothing, so it never gets one). During an
+     * animated `update()` a label follows the height the node is moving to, so it
+     * appears or goes once when the update starts rather than popping mid-way.
+     * @default undefined (a node is labelled when it is taller than `fontSize`)
+     */
+    readonly minHeight?: number;
+}
+
+/**
+ * Where a node's label sits, named by the flow rather than by screen side, so
+ * each one holds under `orientation: 'vertical'` and `locale.direction: 'rtl'`.
+ *
+ * - `'inside'`: on the side that faces the middle of the diagram, over the
+ *   ribbons. Nodes in the first half of the columns are labelled downstream and
+ *   the rest upstream. This is the placement ApexSankey has always used.
+ * - `'outside'`: the other side, facing the diagram's outer edges.
+ * - `'start'`: always upstream (left of the node, right under RTL, above it
+ *   when vertical).
+ * - `'end'`: always downstream (right of the node, left under RTL, below it
+ *   when vertical).
+ *
+ * The first column's labels under `'outside'` and `'start'`, and the last
+ * column's under `'outside'` and `'end'`, sit past the nodes in the `spacing`
+ * margin, so raise `spacing` until they fit.
+ */
+export declare type NodeLabelPosition = 'inside' | 'outside' | 'start' | 'end';
+
 /**
  * Visual options for the node rectangles.
  *
@@ -787,6 +895,12 @@ export declare interface NodeOptions {
      * the next `render()`/`update()` recomputes the layout. @default false
      */
     readonly draggableNodes?: boolean;
+    /**
+     * Node label text, placement and visibility. Each field is optional and an
+     * unset one keeps its default. See {@link NodeLabelOptions}.
+     * @default undefined (the title, inside, on nodes taller than `fontSize`)
+     */
+    readonly nodeLabel?: NodeLabelOptions;
     /** Callback fired when the user clicks a node. Receives a `SankeyNode` object. */
     readonly onNodeClick?: (node: SankeyNode) => void;
 }
@@ -812,6 +926,30 @@ declare class Paper {
     get height(): number;
     get spacing(): number;
     get width(): number;
+}
+
+/**
+ * How many particles each flow carries, for the `particleFlow` option. With
+ * neither field set the density is the built-in one: one particle per 9 px of
+ * ribbon thickness, at least one and at most 16 per flow.
+ */
+export declare interface ParticleFlowOptions {
+    /**
+     * One particle for every this many units of a flow's value, rounded to the
+     * nearest whole particle (so a flow under half of it gets none), with no
+     * per-flow limit. Counts then follow the data rather than the drawn
+     * thickness, and compare across flows and across `update()` calls.
+     *
+     * The diagram still draws at most 600 particles. A frame that needs more
+     * scales every flow's count down by one factor (a flow that had a particle
+     * keeps one), logs a one-time console warning with the setting that fits,
+     * and keeps that factor for every later frame, so counts compare again from
+     * that frame on. To keep one rate from the first frame, pick a value that
+     * fits your largest frame. @default undefined (built-in density)
+     */
+    readonly unitsPerParticle?: number;
+    /** A flow whose value is below this carries no particles. @default 0 */
+    readonly minValue?: number;
 }
 
 /**
@@ -897,9 +1035,9 @@ export declare class SankeyComparison {
 
 /** Context passed to {@link SankeyMessages.diagramLabel}. */
 export declare interface SankeyDiagramLabelContext {
-    /** Number of (non-dummy) nodes in the diagram. */
+    /** Number of nodes in the diagram, leaving out zero-value nodes (their flows are all 0). */
     readonly nodeCount: number;
-    /** Number of flows (edges). */
+    /** Number of flows (edges), leaving out zero-value flows. */
     readonly flowCount: number;
     /** The single largest flow, omitted when no value-bearing flow exists. */
     readonly largestFlow?: {
@@ -927,14 +1065,15 @@ export declare interface SankeyEdgeLabelContext {
     readonly source: string;
     /** Target node name. */
     readonly target: string;
-    /** Flow value. */
+    /** Flow value, unrounded. */
     readonly value: number;
 }
 
 /**
  * The events an `ApexSankey` instance emits, mapped to their payload type.
  * Subscribe with {@link ApexSankey.on}. `rendered` fires after the initial
- * render and after every `update()` settles; `destroyed` fires on `destroy()`.
+ * render and after every `update()` settles; `destroyed` fires on `destroy()`;
+ * `playback:frame` fires each time the `timePlayback` plugin shows a frame.
  */
 export declare interface SankeyEventMap {
     'node:click': SankeyNodeEventArgs;
@@ -945,6 +1084,7 @@ export declare interface SankeyEventMap {
     'edge:mouseleave': SankeyEdgeEventArgs;
     rendered: void;
     destroyed: void;
+    'playback:frame': SankeyPlaybackFrameEventArgs;
 }
 
 /** Names of the events an `ApexSankey` instance emits. */
@@ -1023,8 +1163,10 @@ declare class SankeyGraphRenderer extends Paper {
     private pathHighlighter;
     /** Node-drag interaction — re-created on each render pass when `draggableNodes` is enabled. */
     private nodeDrag;
-    /** Particle-flow effect — re-created on each render pass when `particleFlow` is enabled. */
+    /** Particle-flow effect, kept across renders while `particleFlow` is on so particles ride through an update. */
     private particleFlow;
+    /** Set by `pauseParticles()`: the particles hold still until `resumeParticles()`. */
+    private particlesPaused;
     /** Guard: entrance animation plays only on the first render. */
     private _hasAnimated;
     /** Resolved, localized screen-reader strings. */
@@ -1038,6 +1180,8 @@ declare class SankeyGraphRenderer extends Paper {
     private lastGeometry;
     /** Active relayout animation driver, if one is running. */
     private relayoutMotion;
+    /** Where the running update's nodes settle, so its frames place labels by it. Cleared by `render()`. */
+    private settledNodes;
     /** The `<g>` layer for the current render, retained so an animated update can cross-fade from it. */
     private currentMainGroup;
     /** Radial (chord) renderer, used when `options.type === 'chord'`. */
@@ -1049,6 +1193,13 @@ declare class SankeyGraphRenderer extends Paper {
     explicitOptions?: ReadonlySet<"animation" | "a11y" | keyof CommonOptions | keyof EdgeOptions | keyof FontOptions | keyof InteractionOptions | keyof LayoutOptions | keyof NodeOptions | keyof TooltipOptions> | undefined);
     /** Resolved, localized screen-reader strings (English defaults + `locale.messages`). */
     getMessages(): SankeyMessages;
+    /**
+     * The styling options the current render resolved (an option the page
+     * passed, the `--apex-sankey-*` variables, the `--apx-*` tokens, the theme
+     * and the design system), so the built-in plugins can match their own DOM to
+     * the diagram. Before the first render it is the options as passed.
+     */
+    getResolvedOptions(): SankeyOptions;
     /** Whether the current `locale.direction` resolves to right-to-left. */
     private get isRtl();
     construct(data: GraphData): void;
@@ -1126,11 +1277,53 @@ declare class SankeyGraphRenderer extends Paper {
     /** Build a geometry-only layer (no interaction/a11y wiring) and add it on top without clearing. */
     private buildLayer;
     /**
+     * While an animated update keeps focus on a hidden element (see `holdFocus`,
+     * and the outgoing layer of a morph), show that focus on the layer being
+     * drawn: the focused node's ring, and the connected-path highlight that
+     * keyboard focus draws, on its counterpart there. Only for focus that came
+     * from the keyboard, as on a settled diagram.
+     */
+    private showHeldFocus;
+    /**
      * Clear and redraw the geometry-only layer from the current graph. Used for
      * intermediate relayout frames; the final committed frame goes through the
-     * full `render()`.
+     * full `render()`. A focused node or flow is kept (see `holdFocus`).
      */
     private drawGeometry;
+    /**
+     * Removing the element that has focus sends focus to the page, so the frames
+     * of an animated update keep it: the canvas child it sits in stays, emptied
+     * of everything else and hidden, until the committing `render()` moves focus
+     * to its redrawn counterpart. Returns that child, or `null` when no node or
+     * flow of this diagram has focus.
+     */
+    private holdFocus;
+    /** A string that finds a node or flow element again in a redrawn layer, or `null` for any other element. */
+    private focusKey;
+    /**
+     * This diagram's focused node or flow, or `null` when focus is elsewhere: its
+     * focus key, for a flow the ids of its two nodes, and for a node its place
+     * in reading order, which `restoreFocus` falls back to when the element is
+     * not drawn as a focus stop any more.
+     */
+    private focusedTarget;
+    /**
+     * Focus the redrawn node or flow `target` names, without scrolling the page.
+     * When the update took it to zero (so the accessibility pass made it no
+     * longer a focus stop) or removed it, focus moves to the nearest place that
+     * is one: a flow hands it to its source node, then its target; a node to the
+     * next node in reading order, then the previous one (for a removed node, the
+     * node now at its old place in reading order, then the ones before it).
+     * Otherwise focus would fall back to the page part way through a
+     * frame-by-frame story.
+     */
+    private restoreFocus;
+    /** The particle layer's settings for this render. */
+    private particleOptions;
+    /** Stop the particles where they are; they still follow their ribbons through an update. */
+    pauseParticles(): void;
+    /** Set paused particles moving again from where they stopped. */
+    resumeParticles(): void;
     /**
      * Morph through a structural change by *sliding through it* rather than
      * cross-fading two whole layouts. The new layout is drawn on top and its
@@ -1169,6 +1362,18 @@ export declare interface SankeyMessages {
     readonly nodeAriaLabel: (ctx: SankeyNodeLabelContext) => string;
     /** aria-label for the `<g>` wrapping all nodes. @default 'Sankey nodes' */
     readonly nodesGroupLabel: string;
+    /**
+     * Text for a `timePlayback` frame that has no `label`: the control bar shows
+     * it, the scrubber reads it out and the frame announcement speaks it.
+     * @default `Frame ${position} / ${total}`
+     */
+    readonly playbackFrameLabel: (ctx: SankeyPlaybackFrameContext) => string;
+    /** aria-label of the `timePlayback` button while paused. @default 'Play' */
+    readonly playbackPlayLabel: string;
+    /** aria-label of the `timePlayback` button while playing. @default 'Pause' */
+    readonly playbackPauseLabel: string;
+    /** aria-label of the `timePlayback` scrubber. @default 'Time frame' */
+    readonly playbackSliderLabel: string;
 }
 
 /** Data passed to the onNodeClick callback */
@@ -1198,12 +1403,12 @@ export declare interface SankeyNodeEventArgs {
 export declare interface SankeyNodeLabelContext {
     /** Resolved node display name. */
     readonly name: string;
-    /** Incoming flow summary, omitted when the node has no incoming flows. */
+    /** Incoming flow summary (raw total), omitted when the node has no incoming flows above 0. */
     readonly incoming?: {
         readonly total: number;
         readonly sources: readonly string[];
     };
-    /** Outgoing flow summary, omitted when the node has no outgoing flows. */
+    /** Outgoing flow summary (raw total), omitted when the node has no outgoing flows above 0. */
     readonly outgoing?: {
         readonly total: number;
         readonly targets: readonly string[];
@@ -1218,6 +1423,22 @@ export declare interface SankeyNodeLabelContext {
  * Pass a `Partial<SankeyOptions>` to the constructor — all fields have defaults.
  */
 export declare type SankeyOptions = CommonOptions & EdgeOptions & FontOptions & InteractionOptions & AnimationOptions & LayoutOptions & NodeOptions & TooltipOptions & A11yOptions;
+
+/** Context passed to {@link SankeyMessages.playbackFrameLabel}. */
+export declare interface SankeyPlaybackFrameContext {
+    /** 1-based position of the frame in the sequence. */
+    readonly position: number;
+    /** Number of frames in the sequence. */
+    readonly total: number;
+}
+
+/** Payload for the `playback:frame` event, which the `timePlayback` plugin emits. */
+export declare interface SankeyPlaybackFrameEventArgs {
+    /** 0-based index of the frame now shown. */
+    readonly index: number;
+    /** The frame now shown. */
+    readonly frame: TimePlaybackFrame;
+}
 
 /**
  * A reusable extension. `use(plugin)` calls `install` once with a
@@ -1253,6 +1474,11 @@ export declare interface SankeyPluginContext {
     readonly chart: ApexSankey;
     /** Subscribe to an event; returns an unsubscribe function. */
     on<K extends SankeyEventName>(event: K, handler: (payload: SankeyEventMap[K]) => void): () => void;
+    /**
+     * Emit an event to the chart's subscribers, as `timePlayback` does with
+     * `playback:frame`. A handler that throws is reported and skipped.
+     */
+    emit<K extends SankeyEventName>(event: K, payload: SankeyEventMap[K]): void;
 }
 
 /**
@@ -1306,34 +1532,71 @@ export { TextDirection }
  * A time-playback plugin: step the diagram through a sequence of data frames,
  * driven by the chart's own `update()` so topology-stable frames spring
  * smoothly from one to the next. Ships a small control bar (play/pause + a
- * scrubber); set `controls: false` to drive it purely by `autoplay`/`loop`.
+ * scrubber); set `controls: false` to drive it purely by `autoplay`/`loop` or
+ * through the returned controller.
  *
  * Built on the public `update()` surface, so it works for any Sankey the chart
  * can render. Frames should share topology (same nodes and flows, differing
  * values) for a smooth morph; a differing topology cross-fades instead.
  *
+ * The returned plugin is also its controller (`play`, `pause`, `goTo`,
+ * `index`, `playing`), so keep a reference to drive it from the page; `use()`
+ * still returns the chart for chaining. Each shown frame calls `onFrame` and
+ * emits `playback:frame`.
+ *
  * @example
  * ```ts
  * sankey.render({...frames[0], options: sankey.options});
- * sankey.use(timePlayback({frames, interval: 1500, loop: true}));
+ * const playback = timePlayback({frames, interval: 1500, loop: true});
+ * sankey.use(playback);
+ * playback.goTo(3);
+ * playback.play();
  * ```
  */
-export declare function timePlayback(options: TimePlaybackOptions): SankeyPlugin;
+export declare function timePlayback(options: TimePlaybackOptions): TimePlaybackPlugin;
+
+/**
+ * Drives an installed `timePlayback` from page code. Every member is a no-op
+ * (and `index` reads `0`, `playing` reads `false`) before `use()` and after
+ * `destroy()`.
+ */
+export declare interface TimePlaybackController {
+    /** Start playing from the frame on screen; from the first frame when the last is on screen and `loop` is off. */
+    play(): void;
+    /** Stop on the frame on screen. */
+    pause(): void;
+    /** Show frame `index` (rounded and clamped to the frames). Playback, if running, continues from it. */
+    goTo(index: number): void;
+    /** 0-based index of the frame on screen. */
+    readonly index: number;
+    /** Whether playback is running. */
+    readonly playing: boolean;
+}
 
 /** One time step. Frames that share topology (same nodes/flows) morph smoothly. */
 export declare interface TimePlaybackFrame {
     nodes: SankeyGraphNode[];
     edges: SankeyGraphEdge[];
-    /** Label shown in the control bar for this frame. Defaults to `Frame i / n`. */
+    /**
+     * Label shown in the control bar for this frame. The scrubber reads it out
+     * as its value and the frame announcement speaks it. Defaults to the
+     * `playbackFrameLabel` message (`Frame i / n`).
+     */
     label?: string;
+    /**
+     * Milliseconds this frame is shown before playback advances, in place of
+     * `interval`. Use it to hold on the frames a story stops at.
+     * @default the `interval` option
+     */
+    hold?: number;
 }
 
 export declare interface TimePlaybackOptions {
     /** The ordered frames to play through. */
     readonly frames: TimePlaybackFrame[];
-    /** Milliseconds each frame is shown before advancing. @default 1600 */
+    /** Milliseconds each frame is shown before advancing, unless the frame sets its own `hold`. @default 1600 */
     readonly interval?: number;
-    /** Start playing on install. @default false */
+    /** Start playing on install. Ignored when the user prefers reduced motion. @default false */
     readonly autoplay?: boolean;
     /** Loop back to the first frame after the last. @default false */
     readonly loop?: boolean;
@@ -1341,6 +1604,32 @@ export declare interface TimePlaybackOptions {
     readonly controls?: boolean;
     /** Where to mount the control bar. Defaults to just after the chart container. */
     readonly mount?: HTMLElement;
+    /**
+     * Called each time the plugin shows a frame: a playback step, a scrub or a
+     * `goTo()`. Not called on install, since the page rendered the first frame
+     * itself. The `playback:frame` event carries the same data.
+     * @default undefined
+     */
+    readonly onFrame?: (index: number, frame: TimePlaybackFrame) => void;
+    /**
+     * Announce frame changes to screen readers through a polite live region,
+     * with the frame's label. A scrub or a `goTo()` is announced at once. While
+     * playing, announcements are spaced at least 1.5 s apart so speech keeps up
+     * with the picture: a frame that comes sooner is not spoken on its own, the
+     * frame on screen when the gap ends is, and so is the frame playback pauses
+     * or stops on. Skipped while the scrubber has focus, which reads its own
+     * value out. `false` leaves the announcing to the page.
+     * @default true
+     */
+    readonly announce?: boolean;
+}
+
+/**
+ * What `timePlayback()` returns: the plugin to pass to `use()`, which is also
+ * its own controller. Keep a reference to drive it; `use()` still returns the
+ * chart. Install each one on a single chart.
+ */
+export declare interface TimePlaybackPlugin extends SankeyPlugin, TimePlaybackController {
 }
 
 /** Data passed to the tooltipTemplate callback */
