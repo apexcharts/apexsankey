@@ -757,7 +757,12 @@ export declare interface LayoutOptions {
     readonly maxValue?: number;
     /**
      * Order of the nodes within each column. `'auto'` reorders them to cut ribbon
-     * crossings, so the order can change when flows appear or disappear. `'input'`
+     * crossings, weighing each crossing by the values of the two flows so wide
+     * ribbons are kept apart first. A `render()` of the same data always gives
+     * the same order. An `update()` keeps the order on screen while every column
+     * holds the same nodes, unless the new data allows an order with at most half
+     * the weighted crossings, so a change of values alone seldom moves a node.
+     * When a column gains or loses a node the order is chosen afresh. `'input'`
      * keeps them in the order they are listed in `nodes`, whatever the flows do;
      * nodes only referenced by an edge follow the listed ones. Which column a node
      * sits in still follows its flows.
@@ -1157,6 +1162,12 @@ declare class SankeyGraphRenderer extends Paper {
     private particleColor;
     /** The data the current graph was built from, so `refreshTokens()` can repaint its palette. */
     private lastData;
+    /**
+     * The automatic node order the current graph was laid out in (waypoints
+     * included), which an `update()` keeps unless its data allows a much better
+     * one. `null` after a chord or a `nodeOrder: 'input'` layout.
+     */
+    private lastOrder;
     /** Accessibility helper — re-created on each render pass. */
     private a11yHelper;
     /** Path highlighter — re-created on each render pass when feature is enabled. */
@@ -1202,7 +1213,15 @@ declare class SankeyGraphRenderer extends Paper {
     getResolvedOptions(): SankeyOptions;
     /** Whether the current `locale.direction` resolves to right-to-left. */
     private get isRtl();
-    construct(data: GraphData): void;
+    /**
+     * Lay out `data` as the current graph.
+     *
+     * @param keepOrder - Keep the automatic node order on screen unless the new
+     *   data allows a much better one (see `ordering`), so that an `update()`
+     *   which only changes values does not move nodes. A first render passes
+     *   `false` and gets the order for its data alone.
+     */
+    construct(data: GraphData, keepOrder?: boolean): void;
     /**
      * The nodes with their palette colours: a node's own `color`, else the
      * palette the family chain resolves now (see `resolveNodePalette`), by
